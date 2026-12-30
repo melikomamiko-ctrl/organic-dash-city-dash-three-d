@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Organic City 3D - Prototip</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0d1117; font-family: system-ui, sans-serif; color: #fff; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; z-index: 20;
+      background: rgba(13, 17, 23, 0.72); border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 12px; padding: 10px 14px; font-size: 13px; line-height: 1.45; backdrop-filter: blur(6px);
+    }
+    #top-actions {
+      position: fixed; top: 12px; right: 12px; z-index: 20; display: flex; gap: 8px;
+    }
+    .btn-top {
+      background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 10px; padding: 8px 12px; font-size: 12px; cursor: pointer;
+    }
+    #touch-controls {
+      position: fixed; inset: 0; pointer-events: none; z-index: 30; display: none;
+    }
+    /* Yatay ekranda (landscape) veya dokunmatik cihazda görünür */
+    @media (orientation: landscape) and (max-width: 1024px), (pointer: coarse) {
+      #touch-controls { display: block; }
+    }
+    .pad {
+      position: fixed; bottom: 18px; pointer-events: auto; display: grid; gap: 8px;
+    }
+    .pad-left { left: 18px; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(2, 56px); }
+    .pad-right { right: 18px; grid-template-columns: repeat(2, 64px); grid-template-rows: repeat(2, 56px); }
+    .t-btn {
+      background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.28);
+      border-radius: 14px; color: #fff; font-weight: 700; font-size: 14px;
+      display: flex; align-items: center; justify-content: center; backdrop-filter: blur(4px);
+    }
+    .t-btn:active { background: rgba(56, 189, 248, 0.45); transform: scale(0.96); }
+    .empty { visibility: hidden; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div><b>Durum:</b> <span id="modeLabel">Araçta</span> | <b>Hız:</b> <span id="speedLabel">0</span> km/s</div>
+    <div>WASD: Hareket · Space: El Freni · E: İn/Bin · C: Kamera</div>
+  </div>
+
+  <div id="top-actions">
+    <button class="btn-top" id="camBtn">Kamera (C)</button>
+    <label class="btn-top" for="glbInput">.GLB Yükle</label>
+    <input id="glbInput" type="file" accept=".glb,.gltf" hidden />
+  </div>
+
+  <div id="touch-controls">
+    <div class="pad pad-left">
+      <div class="empty"></div>
+      <button class="t-btn" data-key="KeyW">▲</button>
+      <div class="empty"></div>
+      <button class="t-btn" data-key="KeyA">◀</button>
+      <button class="t-btn" data-key="KeyS">▼</button>
+      <button class="t-btn" data-key="KeyD">▶</button>
+    </div>
+    <div class="pad pad-right">
+      <button class="t-btn" data-key="KeyE">E</button>
+      <button class="t-btn" data-key="Space">FREN</button>
+      <button class="t-btn" id="touchCam">CAM</button>
+      <button class="t-btn" id="resetPos">SIFIRLA</button>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.165.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.165.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x141b24);
+    scene.fog = new THREE.FogExp2(0x141b24, 0.0042);
+
+    const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.5, 500);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    // Işıklar
+    scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 1.1));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.4);
+    dirLight.position.set(80, 120, 60);
+    dirLight.castShadow = true;
+    scene.add(dirLight);
+
+    // Zemin & döner kavşak
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(420, 420),
+      new THREE.MeshStandardMaterial({ color: 0x1f242d, roughness: 0.9 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const roundabout = new THREE.Mesh(
+      new THREE.CylinderGeometry(14, 15, 0.8, 32),
+      new THREE.MeshStandardMaterial({ color: 0x2f5d3a, roughness: 0.85 })
+    );
+    roundabout.position.y = 0.4;
+    scene.add(roundabout);
+
+    // Organik kavisli yol şeritleri (grid yerine halka + çaprazlar)
+    const roadMat = new THREE.MeshStandardMaterial({ color: 0x333a45, roughness: 0.95 });
+    [42, 86, 130].forEach((r) => {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(r - 5.5, r + 5.5, 64), roadMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.03;
+      scene.add(ring);
+    });
+    for (let i = 0; i < 5; i++) {
+      const angle = i * 1.25 + 0.3;
+      const road = new THREE.Mesh(new THREE.BoxGeometry(11, 0.06, 280), roadMat);
+      road.position.y = 0.03;
+      road.rotation.y = angle;
+      scene.add(road);
+    }
+
+    // Karışık yoğunlukta binalar (yol merkezlerine çok taşmadan)
+    const bldgGeo = new THREE.BoxGeometry(1, 1, 1);
+    const bldgColors = [0x475569, 0x64748b, 0x78716c, 0x334155, 0x94a3b8];
+    for (let i = 0; i < 120; i++) {
+      const dist = 24 + ((i * 37) % 135);
+      const ang = i * 2.39996; // altın açı: düzenli ızgara değil
+      const x = Math.cos(ang) * dist;
+      const z = Math.sin(ang) * dist;
+      if (Math.abs(Math.sin(ang * 2)) < 0.08 && dist < 140) continue;
+
+      const h = 10 + (i * 19) % 45;
+      const w = 8 + (i * 7) % 12;
+      const d = 8 + (i * 11) % 12;
+      const b = new THREE.Mesh(
+        bldgGeo,
+        new THREE.MeshStandardMaterial({ color: bldgColors[i % bldgColors.length], roughness: 0.75 })
+      );
+      b.scale.set(w, h, d);
+      b.position.set(x, h / 2, z);
+      b.rotation.y = (i * 0.4) % 1.2;
+      b.castShadow = true;
+      b.receiveShadow = true;
+      scene.add(b);
+    }
+
+    // Araç oluşturucu
+    function makeCar(colorHex, w = 2.4, h = 1.4, l = 4.6) {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, l),
+        new THREE.MeshStandardMaterial({ color: colorHex, metalness: 0.35, roughness: 0.35 })
+      );
+      body.position.y = h * 0.65;
+      body.castShadow = true;
+      g.add(body);
+      const cabin = new THREE.Mesh(
+        new THREE.BoxGeometry(w * 0.78, h * 0.65, l * 0.48),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2 })
+      );
+      cabin.position.set(0, h * 1.35, -0.2);
+      g.add(cabin);
+      return g;
+    }
+
+    // Oyuncu aracı & karakter
+    const playerCar = makeCar(0xef4444);
+    playerCar.position.set(42, 0, 0);
+    scene.add(playerCar);
+
+    const playerChar = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.45, 1.0, 4, 8),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8 })
+    );
+    playerChar.visible = false;
+    scene.add(playerChar);
+
+    // AI trafik araçları (halka yörüngeli)
+    const traffic = [];
+    const trafficColors = [0x3b82f6, 0xf59e0b, 0x10b981, 0xe2e8f0, 0xa855f7];
+    for (let i = 0; i < 16; i++) {
+      const radius = i % 2 === 0 ? 42 : 86;
+      const dir = i % 2 === 0 ? 1 : -1;
+      const car = makeCar(trafficColors[i % trafficColors.length]);
+      const angle = (i / 8) * Math.PI * 2;
+      scene.add(car);
+      traffic.push({ car, radius, angle, dir, speed: (0.16 + (i % 4) * 0.04) * dir });
+    }
+
+    // Kontroller
+    const keys = {};
+    let inCar = true;
+    let camMode = 0; // 0: takip, 1: kuş bakışı
+    let carSpeed = 0;
+
+    addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if (e.code === 'KeyE') toggleEnterExit();
+      if (e.code === 'KeyC') camMode = (camMode + 1) % 2;
+    });
+    addEventListener('keyup', (e) => (keys[e.code] = false));
+
+    document.querySelectorAll('.t-btn[data-key]').forEach((btn) => {
+      const code = btn.dataset.key;
+      const down = (e) => { e.preventDefault(); keys[code] = true; if (code === 'KeyE') toggleEnterExit(); };
+      const up = (e) => { e.preventDefault(); keys[code] = false; };
+      btn.addEventListener('pointerdown', down);
+      btn.addEventListener('pointerup', up);
+      btn.addEventListener('pointercancel', up);
+      btn.addEventListener('pointerleave', up);
+    });
+
+    document.getElementById('camBtn').onclick = () => (camMode = (camMode + 1) % 2);
+    document.getElementById('touchCam').onclick = () => (camMode = (camMode + 1) % 2);
+    document.getElementById('resetPos').onclick = () => {
+      playerCar.position.set(42, 0, 0);
+      playerCar.rotation.set(0, 0, 0);
+      carSpeed = 0;
+    };
+
+    // Blender .glb yükleyici
+    const loader = new GLTFLoader();
+    document.getElementById('glbInput').addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      loader.load(url, (gltf) => {
+        gltf.scene.position.set(0, 0, 0);
+        scene.add(gltf.scene);
+        URL.revokeObjectURL(url);
+      });
+    });
+
+    function toggleEnterExit() {
+      if (inCar) {
+        inCar = false;
+        playerChar.visible = true;
+        playerChar.position.copy(playerCar.position).add(new THREE.Vector3(3.2, 1.0, 0));
+      } else {
+        if (playerChar.position.distanceTo(playerCar.position) < 6.5) {
+          inCar = true;
+          playerChar.visible = false;
+        }
+      }
+    }
+
+    const clock = new THREE.Clock();
+    const modeLabel = document.getElementById('modeLabel');
+    const speedLabel = document.getElementById('speedLabel');
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      // Trafik güncelle
+      for (const t of traffic) {
+        t.angle += t.speed * dt;
+        t.car.position.set(Math.cos(t.angle) * t.radius, 0, Math.sin(t.angle) * t.radius);
+        t.car.rotation.y = -t.angle + (t.dir > 0 ? 0 : Math.PI);
+      }
+
+      if (inCar) {
+        const accel = (keys['KeyW'] ? 1 : 0) - (keys['KeyS'] ? 1 : 0);
+        const steer = (keys['KeyA'] ? 1 : 0) - (keys['KeyD'] ? 1 : 0);
+        const brake = keys['Space'];
+
+        carSpeed += accel * 34 * dt;
+        carSpeed *= brake ? 0.90 : 0.975;
+        carSpeed = THREE.MathUtils.clamp(carSpeed, -18, 46);
+
+        if (Math.abs(carSpeed) > 0.4) {
+          playerCar.rotation.y += steer * (brake ? 2.5 : 1.75) * dt * Math.sign(carSpeed);
+        }
+        playerCar.translateZ(carSpeed * dt);
+        modeLabel.textContent = 'Araçta';
+        speedLabel.textContent = Math.round(Math.abs(carSpeed) * 3.2);
+      } else {
+        const moveF = (keys['KeyW'] ? 1 : 0) - (keys['KeyS'] ? 1 : 0);
+        const turn = (keys['KeyA'] ? 1 : 0) - (keys['KeyD'] ? 1 : 0);
+        playerChar.rotation.y += turn * 3.2 * dt;
+        playerChar.translateZ(moveF * 9 * dt);
+        modeLabel.textContent = 'Yaya (E ile bin)';
+        speedLabel.textContent = Math.round(Math.abs(moveF) * 12);
+      }
+
+      const target = inCar ? playerCar : playerChar;
+      if (camMode === 0) {
+        const offset = new THREE.Vector3(0, 10, -18).applyAxisAngle(new THREE.Vector3(0, 1, 0), target.rotation.y);
+        camera.position.lerp(target.position.clone().add(offset), 0.12);
+        camera.lookAt(target.position.clone().add(new THREE.Vector3(0, 2, 0)));
+      } else {
+        camera.position.lerp(target.position.clone().add(new THREE.Vector3(0, 75, 18)), 0.1);
+        camera.lookAt(target.position);
+      }
+
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+  </script>
+</body>
+</html>
